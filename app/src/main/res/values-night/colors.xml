@@ -1,0 +1,14 @@
+<resources>
+    <color name="dowku_paper">#151714</color>
+    <color name="dowku_surface">#1E211D</color>
+    <color name="dowku_ink">#ECF0E8</color>
+    <color name="dowku_muted">#B0B8AC</color>
+    <color name="dowku_stroke">#383F37</color>
+    <color name="dowku_accent">#B8CCB6</color>
+    <color name="dowku_on_accent">#1B2C1D</color>
+    <color name="dowku_leaf">#283429</color>
+    <color name="dowku_danger">#FFB4AB</color>
+    <color name="dowku_blush">#392825</color>
+    <color name="dowku_ripple">#26B8CCB6</color>
+    <color name="dowku_accent_ripple">#261B2C1D</color>
+</resources>

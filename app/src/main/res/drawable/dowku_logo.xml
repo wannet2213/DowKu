@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp" android:height="30.15dp"
+    android:viewportWidth="739" android:viewportHeight="557">
+    <!-- The source artwork is in design/dowku.svg. -->
+    <group android:translateX="-87.5" android:translateY="-90.5">
+        <path
+            android:fillColor="#0088FC"
+            android:pathData="M178 90.5H248C309 90.5 359 140 359 202V366.5H416.5L315.5 507 213.5 366.5H272V182C267 126 231 90.5 178 90.5Z" />
+        <path
+            android:fillColor="#0E2242"
+            android:pathData="M87.5 90.5H183C235 90.5 271 125 272 182C267 180 261 180 255 180H176V557.5H295C366 557.5 415.5 520.5 466 448L715 90.5H826.5L632 369 826.5 647H715L576 448 514 536C465 609 384 647 295 647H87.5Z" />
+        <path
+            android:fillColor="#0E2242"
+            android:pathData="M347 95C445 116 520 180 548.5 270L469 384C477 313 448 246 393 208C391 163 377 122 347 95Z" />
+    </group>
+</vector>

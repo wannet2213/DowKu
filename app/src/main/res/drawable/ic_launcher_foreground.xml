@@ -1,0 +1,6 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/dowku_logo"
+    android:insetLeft="25%"
+    android:insetTop="31.16%"
+    android:insetRight="25%"
+    android:insetBottom="31.16%" />
