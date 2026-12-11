@@ -9,7 +9,5 @@
     <color name="dowku_leaf">#E8EEE2</color>
     <color name="dowku_danger">#842E2A</color>
     <color name="dowku_blush">#F8EAE6</color>
-    <color name="dowku_ripple">#18344D36</color>
-    <color name="dowku_accent_ripple">#26FFFFFF</color>
     <color name="dowku_logo_tile">#E4EAE1</color>
 </resources>

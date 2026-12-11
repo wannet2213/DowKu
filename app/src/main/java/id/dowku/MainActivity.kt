@@ -2,6 +2,7 @@ package id.dowku
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -789,10 +790,21 @@ open class MainActivity : Activity() {
 
         val active = entries.filter { it.status.active }.asReversed()
         val paused = entries.filter { it.status == DownloadStatus.PAUSED }
-        val past = entries.filter { !it.status.active && it.status != DownloadStatus.PAUSED }
+        val past = entries.filter { it.status.inHistory }
         for ((heading, items) in listOf("Sedang diproses" to active, "Dijeda" to paused, "Riwayat" to past)) {
             if (items.isEmpty()) continue
-            historyBody.addView(ui.text(heading, 20, display = true).apply { accessibilityHeading() })
+            historyBody.addView(ui.row().apply {
+                val headingRow = this
+                addView(ui.text(heading, 20, display = true).apply { accessibilityHeading() },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                if (items.first().status.inHistory) {
+                    addView(ui.button(getString(R.string.history_manage), primary = false) {
+                        showHistoryMenu(headingRow)
+                    }.apply {
+                        contentDescription = getString(R.string.history_manage_description)
+                    })
+                }
+            })
             ui.space(historyBody, 10)
             for (entry in items.take(historyLimit)) {
                 historyBody.addView(transferCard(entry))
@@ -808,6 +820,56 @@ open class MainActivity : Activity() {
             ui.space(historyBody, 15)
         }
         if (previousOffset > 0) history.post { history.scrollTo(0, previousOffset) }
+    }
+
+    private fun showHistoryMenu(anchor: View) {
+        PopupMenu(this, anchor, Gravity.END).apply {
+            menu.add(R.string.history_select).setOnMenuItemClickListener {
+                val entries = store.snapshot().filter { it.status.inHistory }
+                if (entries.isNotEmpty()) showHistorySelection(entries)
+                true
+            }
+            menu.add(R.string.history_remove_all).setOnMenuItemClickListener {
+                val ids = store.snapshot().filter { it.status.inHistory }.mapTo(hashSetOf()) { it.id }
+                if (ids.isNotEmpty()) confirmHistoryRemoval(ids, all = true)
+                true
+            }
+            show()
+        }
+    }
+
+    private fun showHistorySelection(entries: List<DownloadEntry>) {
+        val labels = entries.map { details(it.filename.ifBlank { it.title }, it.status.label) }.toTypedArray()
+        val selected = mutableSetOf<String>()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.history_select)
+            .setMultiChoiceItems(labels, null) { window, index, checked ->
+                val id = entries[index].id
+                if (checked) selected.add(id) else selected.remove(id)
+                (window as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = selected.isNotEmpty()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.history_remove_selected) { _, _ ->
+                if (selected.isNotEmpty()) confirmHistoryRemoval(selected)
+            }
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+    }
+
+    private fun confirmHistoryRemoval(ids: Set<String>, all: Boolean = false) {
+        AlertDialog.Builder(this)
+            .setTitle(if (all) R.string.history_remove_all else R.string.history_remove_selected)
+            .setMessage(resources.getQuantityString(R.plurals.history_remove_message, ids.size, ids.size))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.history_remove) { _, _ ->
+                when (val removed = store.removeHistory(ids)) {
+                    null -> toast(getString(R.string.history_remove_failed))
+                    0 -> Unit
+                    else -> toast(getString(R.string.history_removed))
+                }
+            }
+            .show()
+            .getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(palette.danger)
     }
 
     private fun transferCard(entry: DownloadEntry): View = ui.column().apply {

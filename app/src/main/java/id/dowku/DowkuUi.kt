@@ -31,8 +31,10 @@ internal class Palette(context: Context) {
     val leaf = context.getColor(R.color.dowku_leaf)
     val danger = context.getColor(R.color.dowku_danger)
     val blush = context.getColor(R.color.dowku_blush)
-    val ripple = context.getColor(R.color.dowku_ripple)
-    val accentRipple = context.getColor(R.color.dowku_accent_ripple)
+    val ripple = accent.withAlpha(if (isDark) 38 else 24)
+    val accentRipple = onAccent.withAlpha(38)
+
+    private fun Int.withAlpha(alpha: Int) = Color.argb(alpha, Color.red(this), Color.green(this), Color.blue(this))
 }
 
 internal enum class Glyph {

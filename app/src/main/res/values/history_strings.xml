@@ -1,0 +1,14 @@
+<resources>
+    <string name="history_manage">Kelola</string>
+    <string name="history_manage_description">Kelola riwayat</string>
+    <string name="history_select">Pilih riwayat</string>
+    <string name="history_remove_selected">Hapus pilihan</string>
+    <string name="history_remove_all">Hapus semua riwayat</string>
+    <plurals name="history_remove_message">
+        <item quantity="one">%1$d entri akan dihapus dari riwayat. File yang sudah diunduh tetap tersimpan.</item>
+        <item quantity="other">%1$d entri akan dihapus dari riwayat. File yang sudah diunduh tetap tersimpan.</item>
+    </plurals>
+    <string name="history_remove">Hapus</string>
+    <string name="history_remove_failed">Riwayat tidak dapat dihapus.</string>
+    <string name="history_removed">Riwayat dihapus.</string>
+</resources>

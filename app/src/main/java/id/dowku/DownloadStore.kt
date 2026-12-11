@@ -17,6 +17,7 @@ enum class DownloadStatus(val label: String) {
 
     val active get() = this == QUEUED || this == DOWNLOADING || this == PAUSING || this == CANCELING || this == SAVING
     val canPause get() = this == QUEUED || this == DOWNLOADING
+    val inHistory get() = this == COMPLETE || this == FAILED || this == CANCELED
 }
 
 data class DownloadEntry(
@@ -128,11 +129,24 @@ class DownloadStore private constructor(context: Context) {
 
     @Synchronized
     fun remove(id: String) {
-        if (entries.removeAll { it.id == id && !it.status.active }) {
-            workDirectory(id).deleteRecursively()
-            save()
-            changed()
-        }
+        removeEntries { it.id == id && !it.status.active }
+    }
+
+    @Synchronized
+    fun removeHistory(ids: Set<String>): Int? =
+        removeEntries { it.id in ids && it.status.inHistory }
+
+    private fun removeEntries(matches: (DownloadEntry) -> Boolean): Int? {
+        val removed = entries.filter(matches)
+        if (removed.isEmpty()) return 0
+        val ids = removed.mapTo(hashSetOf()) { it.id }
+        val remaining = entries.filterNot { it.id in ids }
+        if (!save(remaining)) return null
+        entries.clear()
+        entries.addAll(remaining)
+        for (id in ids) workDirectory(id).deleteRecursively()
+        changed()
+        return removed.size
     }
 
     fun observe(listener: () -> Unit) {
@@ -143,12 +157,14 @@ class DownloadStore private constructor(context: Context) {
         listeners.remove(listener)
     }
 
-    private fun save() {
+    private fun save(snapshot: List<DownloadEntry> = entries): Boolean {
         val json = JSONArray()
-        for (entry in entries) json.put(entry.toJson())
-        if (!preferences.edit().putString("entries", json.toString()).commit()) {
+        for (entry in snapshot) json.put(entry.toJson())
+        val saved = preferences.edit().putString("entries", json.toString()).commit()
+        if (!saved) {
             android.util.Log.w("Dowku", "Download history could not be persisted")
         }
+        return saved
     }
 
     private fun changed() {

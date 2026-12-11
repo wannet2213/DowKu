@@ -1,0 +1,10 @@
+<resources>
+    <color name="dowku_paper">@android:color/system_neutral1_50</color>
+    <color name="dowku_surface">@android:color/system_neutral1_0</color>
+    <color name="dowku_ink">@android:color/system_neutral1_900</color>
+    <color name="dowku_muted">@android:color/system_neutral2_700</color>
+    <color name="dowku_stroke">@android:color/system_neutral2_200</color>
+    <color name="dowku_accent">@android:color/system_accent1_600</color>
+    <color name="dowku_on_accent">@android:color/system_accent1_0</color>
+    <color name="dowku_leaf">@android:color/system_accent2_100</color>
+</resources>

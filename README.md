@@ -26,7 +26,9 @@ Dowku mendukung **Android 11 (API 30) ke atas**. Unduh salah satu APK dari GitHu
 3. Ketuk **Unduh pilihan** atau tombol unduh pada daftar. Popup menutup setelah unduhan masuk antrean.
 4. Buka tab **Unduhan** untuk melihat progres. Menu setiap unduhan memuat tindakan yang tersedia, seperti **Jeda**, **Lanjutkan**, **Batalkan**, atau **Coba lagi**.
 
-File tersimpan di `Download/Dowku/Video`, `Download/Dowku/Gambar`, `Download/Dowku/Audio`, atau `Download/Dowku/Lainnya`, sesuai jenis hasil akhirnya. Untuk mengubah tampilan, ketuk ikon bulan dan pilih **Terang**, **Gelap**, atau **Ikuti sistem**.
+File tersimpan di `Download/Dowku/Video`, `Download/Dowku/Gambar`, `Download/Dowku/Audio`, atau `Download/Dowku/Lainnya`, sesuai jenis hasil akhirnya. Di bagian **Riwayat**, ketuk **Kelola** untuk memilih entri atau menghapus seluruh riwayat. File yang sudah tersimpan dan unduhan yang masih aktif atau dijeda tetap tersedia.
+
+Untuk mengubah tampilan, ketuk ikon bulan dan pilih **Terang**, **Gelap**, atau **Ikuti sistem**. Mulai Android 12, palet warna Dowku mengikuti warna sistem yang dipilih di pengaturan wallpaper dan gaya.
 
 ## Platform dan media yang didukung
 
