@@ -12,9 +12,11 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
 
 object MediaEngine {
     private val initializationLock = Any()
+    private val photoShortAudioWorker = Executors.newFixedThreadPool(2)
     private val formatId = Regex("[A-Za-z0-9._-]{1,80}")
     private val extensionPattern = Regex("[a-z0-9]{1,10}")
     private val webPageExtractors = setOf("Generic", "HTML5MediaEmbed")
@@ -25,7 +27,7 @@ object MediaEngine {
     }
 
     fun inspect(context: Context, url: String): MediaResult {
-        val http = runCatching { HttpMedia.inspect(url) }
+        val http = runCatching { inspectHttp(context, url) }
         ensureNotInterrupted(http.exceptionOrNull())
         val inspected = http.getOrNull()
         val page = inspected?.url ?: url
@@ -42,11 +44,7 @@ object MediaEngine {
             throw MediaException(unavailable)
         }
         inspected?.let { directSource(it, url) }?.let { return it }
-        inspected?.postGallery?.let { gallery ->
-            if (!YouTubePostImages.isPhotoShort(url) || YouTubePostImages.hasAudio(gallery)) return gallery
-            val audio = AlternateMedia.attempt({ ensureNotInterrupted() }) { youtubePhotoShortAudio(context, url) }
-            return if (audio == null) gallery else YouTubePostImages.withShortAudio(gallery, audio)
-        }
+        inspected?.postGallery?.let { return it }
 
         val target = MediaTarget(if (FacebookPost.sharedPost(url)) page else url)
         val instagram = SocialGallery.instagramId(page) ?: SocialGallery.instagramId(url)
@@ -137,11 +135,29 @@ object MediaEngine {
         HttpMedia.inspect("https://www.instagram.com/p/$id/embed/captioned/")
     }
 
+    private fun inspectHttp(context: Context, url: String): HttpInspection {
+        if (!YouTubePostImages.isPhotoShort(url)) return HttpMedia.inspect(url)
+        val audio = photoShortAudioWorker.submit<MediaSource?> {
+            AlternateMedia.attempt({ ensureNotInterrupted() }) { youtubePhotoShortAudio(context, url) }
+        }
+        try {
+            return HttpMedia.inspect(url) { audio.get() }
+        } finally {
+            audio.cancel(true)
+        }
+    }
+
     private fun youtubePhotoShortAudio(context: Context, url: String): MediaSource? {
         val videoId = YouTubePostImages.resolveAudioVideoId(url) ?: return null
         val target = MediaTarget("https://www.youtube.com/watch?v=$videoId", expectedId = videoId)
-        val info = extract(context, target)
-        if (info.optString("id") != videoId || drmOnly(info)) return null
+        val audio = AlternateMedia.attempt({ ensureNotInterrupted() }) {
+            photoShortAudioSource(extract(context, target, fastPhotoShort = true), target)
+        }
+        return audio ?: photoShortAudioSource(extract(context, target), target)
+    }
+
+    private fun photoShortAudioSource(info: JSONObject, target: MediaTarget): MediaSource? {
+        if (info.optString("id") != target.expectedId || drmOnly(info)) return null
         val source = sourceFrom(info, target, null)
         val audio = source.choices.filter { it.kind == MediaKind.AUDIO }
         if (audio.isEmpty()) return null
@@ -272,10 +288,17 @@ object MediaEngine {
         MediaItem(it.title, MediaTarget(it.choices.first().url), it)
     }
 
-    private fun extract(context: Context, target: MediaTarget, listEntries: Boolean = false): JSONObject {
+    private fun extract(context: Context, target: MediaTarget, listEntries: Boolean = false,
+        fastPhotoShort: Boolean = false): JSONObject {
         initialize(context)
         ensureNotInterrupted()
-        val request = request(target, listEntries).addOption("--dump-single-json").addOption("--skip-download")
+        val request = request(target, listEntries, socketTimeout = if (fastPhotoShort) 5 else 12)
+            .addOption("--dump-single-json").addOption("--skip-download")
+        if (fastPhotoShort) {
+            // A photo Short needs the player's audio formats. Use the full extractor if this client yields no audio.
+            request.addOption("--extractor-args", "youtube:player_client=visionos;skip=hls,dash;player_skip=initial_data")
+                .addOption("--extractor-retries", 0).addOption("--retries", 0)
+        }
         if (listEntries) request.addOption("--flat-playlist").addOption("--ignore-errors")
         if (SocialGallery.instagramId(target.url) != null) request.addOption("--ignore-no-formats-error")
         val response = YoutubeDL.getInstance().execute(
@@ -468,11 +491,11 @@ object MediaEngine {
         return playable.isNotEmpty() && playable.all(::protected)
     }
 
-    private fun request(target: MediaTarget, listEntries: Boolean = false): YoutubeDLRequest {
+    private fun request(target: MediaTarget, listEntries: Boolean = false, socketTimeout: Int = 12): YoutubeDLRequest {
         val url = httpLink(target.url) ?: throw MediaException("Tautan HTTP atau HTTPS tidak valid.")
         val request = YoutubeDLRequest(url)
             .addOption("--ignore-config").addOption("--no-warnings")
-            .addOption("--socket-timeout", 12).addCommands(listOf("--"))
+            .addOption("--socket-timeout", socketTimeout).addCommands(listOf("--"))
         if (listEntries || target.playlistIndex > 0) request.addOption("--yes-playlist")
         else request.addOption("--no-playlist")
         if (target.playlistIndex > 0) {

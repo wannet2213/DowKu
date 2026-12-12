@@ -27,7 +27,7 @@ object HttpMedia {
     private val dispositionName = Regex("""(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;]*))""", RegexOption.IGNORE_CASE)
     private val encodedDispositionName = Regex("""(?:^|;)\s*filename\*\s*=\s*UTF-8'[^']*'([^;]+)""", RegexOption.IGNORE_CASE)
 
-    fun inspect(url: String): HttpInspection {
+    fun inspect(url: String, resolvePhotoShortAudio: () -> MediaSource? = { null }): HttpInspection {
         val instagramAudio = SocialGallery.instagramAudioId(url)
         if (instagramAudio != null) {
             val track = AlternateMedia.attempt(::checkInterrupted) { InstagramAudio.resolve(instagramAudio, url) }
@@ -43,11 +43,19 @@ object HttpMedia {
         val attempt = runCatching { withConnection(page) { inspectPage(it, postId) } }
         if (attempt.exceptionOrNull() is InterruptedException) throw InterruptedException()
         val primary = attempt.getOrNull()
-        if (primary != null && YouTubePostImages.hasAudio(primary.postGallery)) return primary
+        val photos = primary?.postGallery
+        if (primary != null && photos != null) {
+            if (YouTubePostImages.hasAudio(photos)) return primary
+            resolvePhotoShortAudio()?.let { audio ->
+                return primary.copy(postGallery = YouTubePostImages.withShortAudio(photos, audio))
+            }
+        }
         val short = AlternateMedia.attempt(::checkInterrupted) { withConnection(url) { inspectPage(it, postId) } }
         val reel = short?.postGallery ?: return attempt.getOrThrow()
-        if (primary == null) return short
-        return primary.copy(postGallery = YouTubePostImages.withShortAudio(primary.postGallery, reel))
+        val gallery = if (photos != null) YouTubePostImages.withShortAudio(photos, reel)
+        else if (YouTubePostImages.hasAudio(reel)) reel
+        else resolvePhotoShortAudio()?.let { YouTubePostImages.withShortAudio(reel, it) } ?: reel
+        return (primary ?: short).copy(postGallery = gallery)
     }
 
     private fun inspectFacebook(url: String, permalink: String?): HttpInspection {
