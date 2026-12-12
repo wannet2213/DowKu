@@ -9,6 +9,8 @@ import java.net.URI
 
 internal object YouTubePostImages {
     private val identifier = Regex("[A-Za-z0-9_-]{12,100}")
+    private val videoIdentifier = Regex("[A-Za-z0-9_-]{11}")
+    private const val ANDROID_CLIENT_VERSION = "21.47.484"
     private val initialData = Regex("""(?:ytInitialData|window\[['"]ytInitialData['"]\])\s*=\s*(?=[{'"])""")
     private val escapedCharacter = Regex("""\\(?:x([0-9a-fA-F]{2})|.)""")
     private val resizeParameter = Regex("[swh][0-9]{1,6}")
@@ -26,6 +28,52 @@ internal object YouTubePostImages {
         }
         return id?.takeIf(identifier::matches)
     }
+
+    fun isPhotoShort(url: String): Boolean {
+        if (postId(url) == null) return false
+        val uri = Uri.parse(url)
+        return when (uri.pathSegments.firstOrNull()) {
+            "shorts" -> true
+            "post" -> uri.getQueryParameter("surface") == "shorts"
+            else -> false
+        }
+    }
+
+    fun hasAudio(result: MediaResult?): Boolean = audioItems(result).isNotEmpty()
+
+    fun resolveAudioVideoId(url: String): String? {
+        val share = httpLink(url)?.takeIf(::isPhotoShort) ?: return null
+        // The mobile app resolves the share to a post player. The web client resolves it to the photo gallery.
+        val client = JSONObject().put("clientName", "ANDROID").put("clientVersion", ANDROID_CLIENT_VERSION)
+        val request = JSONObject().put("context", JSONObject().put("client", client)).put("url", share)
+        val headers = mapOf("Content-Type" to "application/json", "X-YouTube-Client-Name" to "3",
+            "X-YouTube-Client-Version" to ANDROID_CLIENT_VERSION)
+        return HttpMedia.withConnection("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false",
+            headers = headers, requestBody = request.toString().encodeToByteArray()) { connection ->
+            val response = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+            val reel = response.optJSONObject("endpoint")?.optJSONObject("reelWatchEndpoint")
+            reel?.takeIf { it.optString("videoType") == "REEL_VIDEO_TYPE_POST" }
+                ?.optString("videoId")?.takeIf(videoIdentifier::matches)
+        }
+    }
+
+    fun withShortAudio(photos: MediaResult?, short: MediaResult): MediaResult {
+        val audio = audioItems(short)
+        if (photos == null) return short
+        if (audio.isEmpty()) return photos
+        return when (photos) {
+            is MediaSource -> MediaCollection(photos.title, photos.host, listOf(item(photos)) + audio)
+            is MediaCollection -> photos.copy(items = photos.items + audio)
+        }
+    }
+
+    private fun audioItems(result: MediaResult?): List<MediaItem> = when (result) {
+        is MediaSource -> listOf(item(result)).filter { result.choices.any { it.kind == MediaKind.AUDIO } }
+        is MediaCollection -> result.items.filter { it.source?.choices?.any { choice -> choice.kind == MediaKind.AUDIO } == true }
+        null -> emptyList()
+    }
+
+    private fun item(source: MediaSource) = MediaItem(source.title, MediaTarget(source.choices.first().url), source)
 
     fun read(document: Document, page: String, postId: String): MediaResult? {
         val post = document.select("script").asSequence().mapNotNull { script ->
@@ -64,12 +112,32 @@ internal object YouTubePostImages {
             if (choices.isEmpty()) return@mapIndexedNotNull null
             val name = "Gambar ${index + 1} - ${title.take(42)}"
             MediaItem(name, MediaTarget(choices.first().url), MediaSource(name, host, choices))
-        }
+        } + listOfNotNull(readAudio(document, post, attachment, page)?.let(::item))
         return when (items.size) {
             0 -> null
             1 -> items.single().source
             else -> MediaCollection(title, host, items)
         }
+    }
+
+    private fun readAudio(doc: Document, post: JSONObject, attachment: JSONObject, page: String): MediaSource? {
+        val nodes = listOfNotNull(post, attachment, attachment.optJSONObject("postMultiImageRenderer"))
+        val tracks = nodes.flatMap { node ->
+            listOf("audio", "audioTrack", "audioRenderer", "postAudio", "music").mapNotNull(node::optJSONObject)
+        }
+        val direct = tracks.flatMap { track ->
+            listOf("url", "audioUrl", "contentUrl").mapNotNull {
+                PostAudio.choice(track.optString(it), page, track.optString("mimeType"))
+            }
+        }
+        val choices = direct.ifEmpty {
+            PublicMedia.read(doc, page, "Audio postingan").files.flatMap { it.choices }.mapNotNull { choice ->
+                if (choice.kind != MediaKind.AUDIO) null
+                else PostAudio.choice(choice.url, page, mimeFor(choice.extension, MediaKind.AUDIO))
+            }
+        }
+        return PostAudio.source("Audio postingan YouTube", page, choices)
+            ?.let(AlternateMedia::withConversions)
     }
 
     private fun choices(thumbnails: JSONArray, page: String): List<MediaChoice> {

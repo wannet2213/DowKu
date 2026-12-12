@@ -34,11 +34,15 @@ Untuk mengubah tampilan, ketuk ikon bulan dan pilih **Terang**, **Gelap**, atau 
 
 | Sumber publik | Media yang dapat ditampilkan |
 | --- | --- |
-| YouTube | Video, Shorts, playlist, dan gambar pada postingan Komunitas |
-| Instagram | Reel, foto, dan carousel yang mengekspos file publik |
-| Facebook, TikTok, dan Bilibili | Video dan media lain yang disediakan halaman atau ekstraktor |
+| YouTube | Video, Shorts, playlist, gambar Komunitas, serta foto dan audio dari postingan yang dibagikan lewat feed Shorts |
+| Instagram | Reels, foto, carousel, dan trek yang disediakan lewat tautan audio atau data publik postingan |
+| TikTok | Video, galeri foto, dan trek audio yang tersedia di data publik postingan |
+| Facebook | Video dan foto dari postingan publik, termasuk tautan berbagi yang dapat dialihkan ke postingannya |
+| Bilibili | Video dan media lain yang disediakan halaman atau ekstraktor |
 | Threads | Foto dan video dari postingan publik yang menyediakan file media |
 | Situs web dan tautan file | Video, audio, atau gambar yang disediakan melalui URL langsung, halaman web, atau ekstraktor yt-dlp |
+
+Untuk mengambil audio dari postingan foto YouTube, gunakan tautan lengkap yang dibagikan lewat feed **Shorts**. Untuk Instagram, tempel tautan halaman audio (`/reels/audio/…`) jika tautan postingan hanya menampilkan gambar.
 
 Dowku menampilkan format dan resolusi berdasarkan pilihan yang tersedia pada sumber. Video dapat disimpan dalam format seperti **MP4, WebM, atau MKV**. Audio dapat disimpan dalam format sumber atau dikonversi ke **MP3, M4A, Opus, FLAC, atau WAV**. Untuk foto dan galeri, Dowku mencari versi terbaik yang tersedia dan mempertahankan format serta rasio gambar sumber yang dipilih.
 

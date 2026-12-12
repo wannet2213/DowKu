@@ -25,24 +25,42 @@ object MediaEngine {
     }
 
     fun inspect(context: Context, url: String): MediaResult {
-        val target = MediaTarget(url)
         val http = runCatching { HttpMedia.inspect(url) }
         ensureNotInterrupted(http.exceptionOrNull())
         val inspected = http.getOrNull()
-        inspected?.let { directSource(it, url) }?.let { return it }
-        inspected?.postGallery?.let { return it }
-
         val page = inspected?.url ?: url
+        val instagramAudio = SocialGallery.instagramAudioId(url)
+        if (instagramAudio != null) {
+            inspected?.takeIf { it.direct?.kind == MediaKind.AUDIO }?.let { directSource(it, url) }?.let { return it }
+            val unavailable = "File audio belum tersedia untuk akses publik di Instagram."
+            if (inspected != null && SocialGallery.instagramAudioId(page) == instagramAudio) {
+                if (inspected.published.isNotEmpty()) {
+                    return fromPublished(inspected.published, inspected.title.ifBlank { "Audio Instagram" }, page)
+                }
+                if (inspected.title.isNotBlank()) throw MediaException("Audio terdeteksi sebagai “${inspected.title}”. $unavailable")
+            }
+            throw MediaException(unavailable)
+        }
+        inspected?.let { directSource(it, url) }?.let { return it }
+        inspected?.postGallery?.let { gallery ->
+            if (!YouTubePostImages.isPhotoShort(url) || YouTubePostImages.hasAudio(gallery)) return gallery
+            val audio = AlternateMedia.attempt({ ensureNotInterrupted() }) { youtubePhotoShortAudio(context, url) }
+            return if (audio == null) gallery else YouTubePostImages.withShortAudio(gallery, audio)
+        }
+
+        val target = MediaTarget(if (FacebookPost.sharedPost(url)) page else url)
         val instagram = SocialGallery.instagramId(page) ?: SocialGallery.instagramId(url)
         val published = inspected?.published.orEmpty()
+        val visuals = published.filter { source -> source.choices.any { it.kind != MediaKind.AUDIO } }
         val tryPhotoEmbed = instagram != null && (URI(page).path.contains("/p/") || URI(url).path.contains("/p/")) &&
-            (published.isEmpty() || published.singleOrNull()?.choices?.firstOrNull()?.let {
+            (visuals.isEmpty() || visuals.singleOrNull()?.choices?.firstOrNull()?.let {
                 it.kind == MediaKind.IMAGE && it.imageSourceWidth == 0
             } == true)
         if (tryPhotoEmbed) {
             val embed = instagramEmbed(instagram)
             if (embed != null && embed.published.isNotEmpty()) {
-                return fromPublished(embed.published, embed.title, page)
+                val audio = published.filter { source -> source.choices.all { it.kind == MediaKind.AUDIO } }
+                return fromPublished((embed.published + audio).distinctBy { it.choices.first().url }, embed.title, page)
             }
         }
         if (inspected != null && published.isNotEmpty()) return fromPublished(published, inspected.title, inspected.url)
@@ -86,7 +104,7 @@ object MediaEngine {
                     return fromPublished(embed.published, embed.title, page)
                 }
             }
-            AlternateMedia.sources(context, url, inspected) { ensureNotInterrupted() }
+            AlternateMedia.sources(context, target.url, inspected) { ensureNotInterrupted() }
                 .firstOrNull { it.size > primaryCount }?.let { sources ->
                     return fromPublished(sources, inspected?.title ?: hostOf(url), page)
                 }
@@ -103,6 +121,9 @@ object MediaEngine {
         if (isPhotoPost && !protected) {
             throw MediaException("Platform belum menyediakan file media postingan ini untuk akses publik.")
         }
+        if (!protected && FacebookPost.sharedPost(url)) {
+            throw MediaException("File media Facebook belum tersedia untuk akses publik. Coba tautan postingan langsung.")
+        }
         if (engineError is MediaException) throw engineError
         if (engineError?.message.orEmpty().contains("Unsupported URL", ignoreCase = true)) {
             val httpError = http.exceptionOrNull()
@@ -114,6 +135,27 @@ object MediaEngine {
 
     private fun instagramEmbed(id: String): HttpInspection? = AlternateMedia.attempt({ ensureNotInterrupted() }) {
         HttpMedia.inspect("https://www.instagram.com/p/$id/embed/captioned/")
+    }
+
+    private fun youtubePhotoShortAudio(context: Context, url: String): MediaSource? {
+        val videoId = YouTubePostImages.resolveAudioVideoId(url) ?: return null
+        val target = MediaTarget("https://www.youtube.com/watch?v=$videoId", expectedId = videoId)
+        val info = extract(context, target)
+        if (info.optString("id") != videoId || drmOnly(info)) return null
+        val source = sourceFrom(info, target, null)
+        val audio = source.choices.filter { it.kind == MediaKind.AUDIO }
+        if (audio.isEmpty()) return null
+        // The AAC track can be copied from the player's MP4 when no standalone audio format is listed.
+        val originalAac = audio.firstOrNull { it.extension == "m4a" }?.takeIf { choice ->
+            val formats = info.optJSONArray("formats")
+            (0 until (formats?.length() ?: 0)).any { index ->
+                val format = formats?.optJSONObject(index)
+                format?.optString("format_id") == choice.format && format.optString("acodec").startsWith("mp4a.")
+            }
+        }
+        val choices = if (audio.first().mode != TransferMode.CONVERT_AUDIO || originalAac == null) audio
+            else listOf(originalAac.copy(label = "Audio asli", detail = "M4A")) + audio.filterNot { it == originalAac }
+        return source.copy(title = "Audio Shorts - ${source.title.take(75)}", choices = choices)
     }
 
     private fun fromPublished(sources: List<MediaSource>, title: String, page: String): MediaResult {

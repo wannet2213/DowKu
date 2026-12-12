@@ -10,6 +10,8 @@ import java.net.URI
 
 internal object SocialGallery {
     private val instagramCode = Regex("[A-Za-z0-9_-]{5,28}")
+    private val instagramTrackId = Regex("[0-9]{1,25}")
+    private val instagramHosts = setOf("instagram.com", "www.instagram.com", "m.instagram.com")
     private val tiktokId = Regex("[0-9]{10,25}")
     private val shortcodeAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
     private val instagramState = Regex("""(?:_sharedData\s*=\s*|__additionalDataLoaded\s*\(\s*['"][^'"]*['"]\s*,\s*)(?=\{)""")
@@ -21,11 +23,22 @@ internal object SocialGallery {
 
     fun instagramId(page: String): String? {
         val uri = Uri.parse(page)
-        if (uri.host?.lowercase() !in setOf("instagram.com", "www.instagram.com", "m.instagram.com")) return null
+        if (uri.host?.lowercase() !in instagramHosts) return null
         val path = uri.pathSegments
+        if (path.startsWithInstagramAudio()) return null
         val index = path.indexOfFirst { it in setOf("p", "reel", "reels", "tv") }
         return if (index !in 0..1) null else path.getOrNull(index + 1)?.takeIf(instagramCode::matches)
     }
+
+    fun instagramAudioId(page: String): String? {
+        val uri = Uri.parse(page)
+        if (uri.host?.lowercase() !in instagramHosts) return null
+        val path = uri.pathSegments
+        return path.takeIf { it.size == 3 && it.startsWithInstagramAudio() }
+            ?.get(2)?.takeIf(instagramTrackId::matches)
+    }
+
+    private fun List<String>.startsWithInstagramAudio() = getOrNull(0) == "reels" && getOrNull(1) == "audio"
 
     private fun tiktokPostId(page: String): String? {
         val uri = Uri.parse(page)
@@ -137,7 +150,27 @@ internal object SocialGallery {
             if (choices.isEmpty()) null else MediaSource(if (children.size == 1) title else "${index + 1} - $title",
                 hostOf(page), choices)
         }
-        return sources.takeIf { it.size == children.size }.orEmpty()
+        if (sources.size != children.size) return emptyList()
+        return if (platform == "Instagram" && sources.any { it.choices.first().kind == MediaKind.IMAGE }) {
+            sources + listOfNotNull(instagramAudio(post, page))
+        } else sources
+    }
+
+    private fun instagramAudio(post: JSONObject, page: String): MediaSource? {
+        val music = post.optJSONObject("music_metadata")?.optJSONObject("music_info")
+        val clips = post.optJSONObject("clips_metadata")
+        val clipMusic = clips?.optJSONObject("music_info")
+        val assets = listOfNotNull(music?.optJSONObject("music_asset_info"), clipMusic?.optJSONObject("music_asset_info"),
+            clipMusic?.optJSONObject("music_asset"), clips?.optJSONObject("original_sound_info"))
+        for (asset in assets) {
+            val choice = PostAudio.choice(asset.optString("progressive_download_url"), page, "audio/mp4") ?: continue
+            val title = asset.optString("title").ifBlank { asset.optString("original_audio_title") }.take(75)
+            return PostAudio.source(title, page, listOf(choice))
+        }
+        val id = InstagramAudio.idFrom(assets) ?: return null
+        return AlternateMedia.attempt({
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        }) { InstagramAudio.resolve(id, page) }
     }
 
     private fun mediaId(shortcode: String): String = shortcode.fold(BigInteger.ZERO) { value, character ->
@@ -202,12 +235,16 @@ internal object SocialGallery {
         }.maxByOrNull { it.optJSONObject("imagePost")?.optJSONArray("images")?.length() ?: 0 } ?: return emptyList()
         val images = post.optJSONObject("imagePost")?.optJSONArray("images")?.objects().orEmpty()
         val title = post.optString("desc").trim().take(46).ifBlank { "TikTok $id" }
-        return images.mapIndexedNotNull { index, image ->
+        val sources = images.mapIndexedNotNull { index, image ->
             val urls = image.optJSONObject("imageURL")?.optJSONArray("urlList").httpLinks()
             val choice = Asset(urls.firstOrNull().orEmpty(), image.optInt("imageWidth"), image.optInt("imageHeight"))
                 .choice(MediaKind.IMAGE, page)?.copy(urlAlternates = urls.drop(1)) ?: return@mapIndexedNotNull null
             MediaSource(if (images.size == 1) title else "${index + 1} - $title", hostOf(page), listOf(choice))
         }
+        if (sources.isEmpty()) return sources
+        val music = post.optJSONObject("music") ?: return sources
+        val audio = PostAudio.choice(music.optString("playUrl"), page, "audio/mpeg")
+        return sources + listOfNotNull(PostAudio.source(music.optString("title").take(75), page, listOfNotNull(audio)))
     }
 
     private fun variants(array: JSONArray?) = array?.objects().orEmpty().map {

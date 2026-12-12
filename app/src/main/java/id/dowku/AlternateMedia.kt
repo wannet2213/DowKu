@@ -63,7 +63,8 @@ internal object AlternateMedia {
             kind = MediaKind.AUDIO, label = extension.formatLabel(), detail = "Konversi audio",
             url = original.audioUrl.ifEmpty { original.url }, extension = extension,
             mode = TransferMode.HTTP_AUDIO, audioUrl = "",
-            sourceExtension = if (original.audioUrl.isNotEmpty()) "m4a" else original.extension,
+            sourceExtension = if (original.audioUrl.isNotEmpty()) "m4a"
+                else original.sourceExtension.ifEmpty { original.extension },
             urlAlternates = if (original.audioUrl.isNotEmpty()) original.audioAlternates else original.urlAlternates,
             audioAlternates = emptyList()
         )
@@ -91,8 +92,14 @@ internal object AlternateMedia {
             listOf("-protocol_whitelist", "file", "-i", audio.absolutePath, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy")
         } else {
             val codec = audioCodecs[choice.extension] ?: throw IOException("Unknown audio format")
+            val sourceCodec = if (inputExtension == "m4a" && choice.extension == "m4a") attempt(check) {
+                LocalCommand.run(ffmpegCommand(context, "libffprobe.so", listOf(
+                    "-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
+                    "-show_entries", "stream=codec_name", "-of", "csv=p=0", videoOrAudio.absolutePath
+                )), check, timeoutMs = 10_000).trim()
+            } else null
             val quality = if (choice.extension == "mp3") listOf("-q:a", "0") else emptyList()
-            listOf("-map", "0:a:0", "-c:a", codec) + quality
+            listOf("-map", "0:a:0", "-c:a", if (sourceCodec == codec) "copy" else codec) + quality
         }
         val builder = ffmpegCommand(context, "libffmpeg.so", listOf(
             "-nostdin", "-hide_banner", "-loglevel", "error", "-y",

@@ -1,6 +1,7 @@
 package id.dowku
 
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -27,12 +28,51 @@ object HttpMedia {
     private val encodedDispositionName = Regex("""(?:^|;)\s*filename\*\s*=\s*UTF-8'[^']*'([^;]+)""", RegexOption.IGNORE_CASE)
 
     fun inspect(url: String): HttpInspection {
+        val instagramAudio = SocialGallery.instagramAudioId(url)
+        if (instagramAudio != null) {
+            val track = AlternateMedia.attempt(::checkInterrupted) { InstagramAudio.resolve(instagramAudio, url) }
+            if (track != null) return HttpInspection(track.title, url, published = listOf(track))
+        }
+        val facebook = FacebookPost.permalink(url)
+        if (facebook != null || FacebookPost.sharedPost(url)) return inspectFacebook(url, facebook)
         val postId = YouTubePostImages.postId(url)
         val page = postId?.let { "https://www.youtube.com/post/$it" } ?: url
-        return withConnection(page) { inspectPage(it, postId) }
+        if (postId == null || !YouTubePostImages.isPhotoShort(url)) {
+            return withConnection(page) { inspectPage(it, postId) }
+        }
+        val attempt = runCatching { withConnection(page) { inspectPage(it, postId) } }
+        if (attempt.exceptionOrNull() is InterruptedException) throw InterruptedException()
+        val primary = attempt.getOrNull()
+        if (primary != null && YouTubePostImages.hasAudio(primary.postGallery)) return primary
+        val short = AlternateMedia.attempt(::checkInterrupted) { withConnection(url) { inspectPage(it, postId) } }
+        val reel = short?.postGallery ?: return attempt.getOrThrow()
+        if (primary == null) return short
+        return primary.copy(postGallery = YouTubePostImages.withShortAudio(primary.postGallery, reel))
     }
 
-    private fun inspectPage(connection: HttpURLConnection, requestedPostId: String?): HttpInspection {
+    private fun inspectFacebook(url: String, permalink: String?): HttpInspection {
+        val post = permalink ?: withConnection(FacebookPost.desktopShareUrl(url), headers = FacebookPost.headers) {
+            FacebookPost.permalink(it.url.toString())
+                ?: throw MediaException("Facebook belum membuka tautan ini untuk akses publik. Coba tautan postingan langsung.")
+        }
+        val embedded = AlternateMedia.attempt(::checkInterrupted) {
+            withConnection(FacebookPost.embedUrl(post), headers = FacebookPost.headers) {
+                inspectPage(it, facebookPost = post)
+            }
+        }
+        if (embedded != null && embedded.published.isNotEmpty()) return embedded
+        return AlternateMedia.attempt(::checkInterrupted) {
+            withConnection(post, headers = FacebookPost.headers) { inspectPage(it) }.copy(url = post)
+        } ?: HttpInspection("Postingan Facebook", post)
+    }
+
+    private fun checkInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+    }
+
+    private fun inspectPage(
+        connection: HttpURLConnection, requestedPostId: String? = null, facebookPost: String? = null
+    ): HttpInspection {
         val finalUrl = connection.url.toString()
         val name = filename(connection)
         val type = connection.contentType.orEmpty()
@@ -61,11 +101,17 @@ object HttpMedia {
         val doc = html.inputStream().use { Jsoup.parse(it, charset, finalUrl) }
         val host = hostOf(finalUrl)
         val title = doc.title().trim().ifEmpty { host }
+        if (facebookPost != null) {
+            val attached = FacebookPost.readEmbed(doc, finalUrl, facebookPost)
+            val postTitle = doc.selectFirst(".userContent")?.text().orEmpty().trim().take(65)
+            return HttpInspection(postTitle.ifBlank { "Postingan Facebook" }, facebookPost, published = attached)
+        }
         if (postId != null) {
             YouTubePostImages.read(doc, finalUrl, postId)?.let {
                 return HttpInspection(title, finalUrl, postGallery = it)
             }
         }
+        SocialGallery.instagramAudioId(finalUrl)?.let { return inspectInstagramAudio(doc, finalUrl, it) }
         val social = SocialGallery.read(doc, finalUrl)
         if (social.isNotEmpty()) return HttpInspection(title, finalUrl, published = social)
         val pageMedia = PublicMedia.read(doc, finalUrl, title)
@@ -131,6 +177,18 @@ object HttpMedia {
         }
     }
 
+    private fun inspectInstagramAudio(doc: Document, page: String, id: String): HttpInspection {
+        val canonical = doc.selectFirst("meta[property=og:url]")?.absUrl("content").orEmpty()
+        if (SocialGallery.instagramAudioId(canonical) != id) return HttpInspection("", page)
+        val title = doc.selectFirst("meta[property=og:title]")?.attr("content").orEmpty()
+            .trim().removeSuffix(" on Instagram").take(120)
+        val mime = doc.selectFirst("meta[property=og:audio:type]")?.attr("content").orEmpty()
+        val choices = doc.select("meta[property=og:audio], meta[property=og:audio:url], meta[property=og:audio:secure_url]")
+            .mapNotNull { PostAudio.choice(it.absUrl("content"), page, mime) }
+        val source = PostAudio.source(title.ifBlank { "Audio Instagram" }, page, choices)
+        return HttpInspection(title, page, published = listOfNotNull(source))
+    }
+
     private fun dimensions(width: String, height: String): String =
         if (width.toIntOrNull() != null && height.toIntOrNull() != null) "$width × $height" else ""
 
@@ -149,6 +207,7 @@ object HttpMedia {
         url: String,
         referer: String = "",
         headers: Map<String, String> = emptyMap(),
+        requestBody: ByteArray? = null,
         read: (HttpURLConnection) -> T
     ): T {
         var address = httpLink(url) ?: throw MediaException("Tautan HTTP atau HTTPS tidak valid.")
@@ -168,6 +227,12 @@ object HttpMedia {
                 }
 
                 headers.forEach(connection::setRequestProperty)
+                if (requestBody != null) {
+                    connection.requestMethod = "POST"
+                    connection.doOutput = true
+                    connection.setFixedLengthStreamingMode(requestBody.size)
+                    connection.outputStream.use { it.write(requestBody) }
+                }
                 val status = connection.responseCode
                 if ("Range" in headers && status in setOf(400, 403, 405, 412, 416, 501)) {
                     throw HttpRangeRejected()
@@ -175,6 +240,7 @@ object HttpMedia {
                 when (status) {
                     in 200..299 -> return read(connection)
                     301, 302, 303, 307, 308 -> {
+                        if (requestBody != null) throw MediaException("Server mengalihkan permintaan data media.")
                         val location = connection.getHeaderField("Location")
                             ?: throw MediaException("Pengalihan tautan tidak valid.")
                         address = runCatching { httpLink(URI(address).resolve(location).toString()) }.getOrNull()
