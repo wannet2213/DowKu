@@ -1,5 +1,6 @@
 package id.dowku
 
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.Handler
@@ -9,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.Executors
 
 enum class DownloadStatus(val label: String) {
     QUEUED("Dalam antrean"), DOWNLOADING("Mengunduh"), PAUSING("Menjeda"), PAUSED("Dijeda"),
@@ -31,6 +33,8 @@ data class DownloadEntry(
     val mime: String = "",
     val message: String = ""
 ) {
+    val hasDownloadUri get() = status == DownloadStatus.COMPLETE && uri.isNotBlank()
+
     fun toJson() = JSONObject().put("id", id).put("title", title).put("choice", choice.toJson())
         .put("status", status.name).put("uri", uri).put("filename", filename)
         .put("mime", mime).put("message", message).put("progress", progress)
@@ -46,9 +50,14 @@ data class DownloadEntry(
 }
 
 class DownloadStore private constructor(context: Context) {
+    internal data class HistoryRemoval(val removed: Int, val fileFailures: Int)
+
     private val preferences = context.getSharedPreferences("downloads", Context.MODE_PRIVATE)
+    private val resolver = context.contentResolver
+    private val owner = context.packageName
     private val staging = File(context.noBackupFilesDir, "transfers")
     private val handler = Handler(Looper.getMainLooper())
+    private val removalWorker = Executors.newSingleThreadExecutor()
     private val listeners = linkedSetOf<() -> Unit>()
     private val entries = mutableListOf<DownloadEntry>()
     private val notifyListeners = Runnable { listeners.toList().forEach { it() } }
@@ -132,8 +141,38 @@ class DownloadStore private constructor(context: Context) {
         removeEntries { it.id == id && !it.status.active }
     }
 
+    internal fun removeHistory(ids: Set<String>, deleteFiles: Boolean, onComplete: (HistoryRemoval?) -> Unit) {
+        removalWorker.execute {
+            val failures = mutableSetOf<String>()
+            if (deleteFiles) {
+                for (entry in snapshot()) {
+                    if (entry.id in ids && entry.hasDownloadUri && !deleteSavedFile(Uri.parse(entry.uri))) {
+                        failures.add(entry.id)
+                    }
+                }
+            }
+            val removed = removeHistoryRecords(ids - failures)
+            handler.post { onComplete(removed?.let { HistoryRemoval(it, failures.size) }) }
+        }
+    }
+
+    private fun deleteSavedFile(uri: Uri): Boolean {
+        val path = uri.pathSegments
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority != MediaStore.AUTHORITY ||
+            uri.query != null || uri.fragment != null || path.size != 3 || path[1] != "downloads" ||
+            (path[2].toLongOrNull() ?: 0) <= 0
+        ) return false
+
+        return runCatching {
+            val deleted = resolver.delete(uri, "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?", arrayOf(owner))
+            // A missing row can mean the file was deleted before the history was saved.
+            deleted > 0 || resolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                ?.use { !it.moveToFirst() } == true
+        }.getOrDefault(false)
+    }
+
     @Synchronized
-    fun removeHistory(ids: Set<String>): Int? =
+    private fun removeHistoryRecords(ids: Set<String>): Int? =
         removeEntries { it.id in ids && it.status.inHistory }
 
     private fun removeEntries(matches: (DownloadEntry) -> Boolean): Int? {

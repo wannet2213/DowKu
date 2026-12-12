@@ -64,6 +64,7 @@ open class MainActivity : Activity() {
     private var collectionScroll = 0
     private var historyLimit = 40
     private var historyStructure = emptyList<DownloadEntry>()
+    private var historySelection: MutableSet<String>? = null
     private var pendingDownload: (() -> List<DownloadEntry>)? = null
     private val progressIndicators = mutableMapOf<String, Pair<TextView, ProgressBar>>()
     private val onTransfersChanged: () -> Unit = { if (showHistory) renderHistory() }
@@ -112,6 +113,7 @@ open class MainActivity : Activity() {
 
     private fun showMainWindow(savedInstanceState: Bundle?) {
         showHistory = savedInstanceState?.getBoolean("history") ?: false
+        historySelection = savedInstanceState?.getStringArrayList("historySelection")?.toMutableSet()
         window.setDecorFitsSystemWindows(false)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.isStatusBarContrastEnforced = false
@@ -203,6 +205,7 @@ open class MainActivity : Activity() {
         if (!isSharePopup) {
             outState.putString("link", input.text.toString())
             outState.putBoolean("history", showHistory)
+            historySelection?.let { outState.putStringArrayList("historySelection", ArrayList(it)) }
         }
         outState.putInt("collectionScroll", collectionScroll)
         outState.putInt("historyLimit", historyLimit)
@@ -320,6 +323,8 @@ open class MainActivity : Activity() {
         if (historySelected) {
             hideKeyboard()
             renderHistory()
+        } else if (historySelection != null) {
+            setHistorySelectionMode(false)
         }
         updateDownloadAction()
     }
@@ -502,11 +507,15 @@ open class MainActivity : Activity() {
     }
 
     private fun updateDownloadAction() {
+        if (showHistory) {
+            updateHistoryAction()
+            return
+        }
         val collection = inspection.collection.takeIf { inspection.itemIndex == null }
         val count = if (collection == null) 0 else collection.items.indices.count(inspection::isItemSelected)
         val label = if (collection != null) "Unduh $count media" else "Unduh pilihan"
         val enabled = inspection.selection != null || count > 0
-        val visible = !showHistory && (inspection.source != null || collection != null)
+        val visible = inspection.source != null || collection != null
         downloadAction.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) return
         downloadAction.removeAllViews()
@@ -589,7 +598,7 @@ open class MainActivity : Activity() {
         val eligible = collection.items.indices.filter(inspection::isItemEligible)
         fun updateSelection() {
             val selected = eligible.count(inspection::isItemSelected)
-            count.text = getString(R.string.collection_selected_count, selected)
+            count.text = getString(R.string.selected_count, selected)
             toggleAll.setText(
                 if (selected == eligible.size) R.string.collection_clear_selection else R.string.collection_select_all
             )
@@ -752,16 +761,20 @@ open class MainActivity : Activity() {
         showSelection()
     }
 
-    private fun renderHistory() {
+    private fun renderHistory(rebuild: Boolean = false) {
         val entries = store.snapshot()
         val structure = entries.map { it.copy(progress = -1) }
-        if (historyBody.childCount > 0 && structure == historyStructure) {
+        if (!rebuild && historyBody.childCount > 0 && structure == historyStructure) {
             entries.forEach { entry ->
                 progressIndicators[entry.id]?.let { (label, bar) -> setProgress(entry, label, bar) }
             }
             return
         }
         historyStructure = structure
+        val past = entries.filter { it.status.inHistory }
+        if (past.isEmpty()) historySelection = null
+        else historySelection?.retainAll(past.mapTo(hashSetOf()) { it.id })
+        if (showHistory) updateHistoryAction()
         val previousOffset = history.scrollY
         historyBody.removeAllViews()
         progressIndicators.clear()
@@ -790,21 +803,13 @@ open class MainActivity : Activity() {
 
         val active = entries.filter { it.status.active }.asReversed()
         val paused = entries.filter { it.status == DownloadStatus.PAUSED }
-        val past = entries.filter { it.status.inHistory }
         for ((heading, items) in listOf("Sedang diproses" to active, "Dijeda" to paused, "Riwayat" to past)) {
             if (items.isEmpty()) continue
-            historyBody.addView(ui.row().apply {
-                val headingRow = this
-                addView(ui.text(heading, 20, display = true).apply { accessibilityHeading() },
-                    LinearLayout.LayoutParams(0, -2, 1f))
-                if (items.first().status.inHistory) {
-                    addView(ui.button(getString(R.string.history_manage), primary = false) {
-                        showHistoryMenu(headingRow)
-                    }.apply {
-                        contentDescription = getString(R.string.history_manage_description)
-                    })
-                }
-            })
+            historyBody.addView(ui.text(heading, 20, display = true).apply { accessibilityHeading() })
+            if (items.first().status.inHistory && historySelection == null) {
+                ui.space(historyBody, 10)
+                historyBody.addView(historyControls())
+            }
             ui.space(historyBody, 10)
             for (entry in items.take(historyLimit)) {
                 historyBody.addView(transferCard(entry))
@@ -813,8 +818,7 @@ open class MainActivity : Activity() {
             if (items.size > historyLimit) {
                 historyBody.addView(ui.button("Tampilkan lebih banyak", primary = false) {
                     historyLimit += 40
-                    historyStructure = emptyList()
-                    renderHistory()
+                    renderHistory(rebuild = true)
                 }, LinearLayout.LayoutParams(-1, -2))
             }
             ui.space(historyBody, 15)
@@ -822,58 +826,89 @@ open class MainActivity : Activity() {
         if (previousOffset > 0) history.post { history.scrollTo(0, previousOffset) }
     }
 
-    private fun showHistoryMenu(anchor: View) {
-        PopupMenu(this, anchor, Gravity.END).apply {
-            menu.add(R.string.history_select).setOnMenuItemClickListener {
-                val entries = store.snapshot().filter { it.status.inHistory }
-                if (entries.isNotEmpty()) showHistorySelection(entries)
-                true
-            }
-            menu.add(R.string.history_remove_all).setOnMenuItemClickListener {
-                val ids = store.snapshot().filter { it.status.inHistory }.mapTo(hashSetOf()) { it.id }
-                if (ids.isNotEmpty()) confirmHistoryRemoval(ids, all = true)
-                true
-            }
-            show()
-        }
+    private fun historyControls() = ui.row().apply {
+        addView(ui.button(getString(R.string.history_select), primary = false) {
+            setHistorySelectionMode(true)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(ui.button(getString(R.string.history_remove_all), primary = false) {
+            val ids = store.snapshot().filter { it.status.inHistory }.mapTo(hashSetOf()) { it.id }
+            if (ids.isNotEmpty()) confirmHistoryRemoval(ids, R.string.history_remove_all)
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(8) })
     }
 
-    private fun showHistorySelection(entries: List<DownloadEntry>) {
-        val labels = entries.map { details(it.filename.ifBlank { it.title }, it.status.label) }.toTypedArray()
-        val selected = mutableSetOf<String>()
+    private fun setHistorySelectionMode(selecting: Boolean) {
+        historySelection = if (selecting) mutableSetOf() else null
+        renderHistory(rebuild = true)
+    }
+
+    private fun updateHistoryAction() {
+        val selected = historySelection
+        downloadAction.visibility = if (selected == null) View.GONE else View.VISIBLE
+        if (selected == null) return
+        downloadAction.removeAllViews()
+        downloadAction.addView(ui.text(getString(R.string.selected_count, selected.size), 13, palette.muted).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        })
+        ui.space(downloadAction, 7)
+        downloadAction.addView(ui.row().apply {
+            addView(ui.button(getString(R.string.history_selection_cancel), primary = false) {
+                setHistorySelectionMode(false)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ui.button(getString(R.string.history_remove_selected)) {
+                if (selected.isNotEmpty()) confirmHistoryRemoval(selected.toSet())
+            }.apply {
+                isEnabled = selected.isNotEmpty()
+                alpha = if (isEnabled) 1f else 0.55f
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(8) })
+        }, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun confirmHistoryRemoval(ids: Set<String>, title: Int = R.string.history_remove_selected) {
+        val hasFiles = store.snapshot().any { it.id in ids && it.hasDownloadUri }
+        val deleteFileOption = if (hasFiles) CheckBox(this).apply {
+            setText(R.string.history_remove_files_option)
+            minimumHeight = ui.dp(48)
+            buttonTintList = ColorStateList.valueOf(palette.accent)
+        } else null
+        val selection = historySelection
         val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.history_select)
-            .setMultiChoiceItems(labels, null) { window, index, checked ->
-                val id = entries[index].id
-                if (checked) selected.add(id) else selected.remove(id)
-                (window as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = selected.isNotEmpty()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.history_remove_selected) { _, _ ->
-                if (selected.isNotEmpty()) confirmHistoryRemoval(selected)
-            }
-            .show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-    }
-
-    private fun confirmHistoryRemoval(ids: Set<String>, all: Boolean = false) {
-        AlertDialog.Builder(this)
-            .setTitle(if (all) R.string.history_remove_all else R.string.history_remove_selected)
+            .setTitle(title)
             .setMessage(resources.getQuantityString(R.plurals.history_remove_message, ids.size, ids.size))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.history_remove) { _, _ ->
-                when (val removed = store.removeHistory(ids)) {
-                    null -> toast(getString(R.string.history_remove_failed))
-                    0 -> Unit
-                    else -> toast(getString(R.string.history_removed))
+                val deleteFiles = deleteFileOption?.isChecked == true
+                store.removeHistory(ids, deleteFiles) { result ->
+                    if (isFinishing || isDestroyed) return@removeHistory
+                    if (selection != null && historySelection === selection && selection.isEmpty()) {
+                        setHistorySelectionMode(false)
+                    }
+                    when {
+                        result == null -> toast(getString(R.string.history_remove_failed))
+                        result.fileFailures > 0 -> toast(resources.getQuantityString(
+                            R.plurals.history_remove_files_failed, result.fileFailures, result.fileFailures
+                        ))
+                        result.removed > 0 -> toast(getString(
+                            if (deleteFiles) R.string.history_removed_with_files else R.string.history_removed
+                        ))
+                    }
                 }
             }
-            .show()
-            .getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(palette.danger)
+        if (deleteFileOption != null) {
+            dialog.setView(ui.column().apply {
+                ui.pad(this, 20, 0, 20, 0)
+                addView(deleteFileOption)
+            })
+        }
+        dialog.show().getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(palette.danger)
     }
 
     private fun transferCard(entry: DownloadEntry): View = ui.column().apply {
-        background = ui.fill(palette.surface, 17, palette.stroke)
+        val selected = historySelection?.takeIf { entry.status.inHistory }
+        fun updateCardStyle(checked: Boolean) {
+            background = ui.fill(if (checked) palette.leaf else palette.surface, 17,
+                if (checked) palette.accent else palette.stroke)
+        }
+        updateCardStyle(selected?.contains(entry.id) == true)
         ui.pad(this, 12, 10, 6, 12)
         val top = ui.row()
         top.addView(ui.tile(entry.choice.kind.glyph(), 41, 20))
@@ -887,13 +922,34 @@ open class MainActivity : Activity() {
         val status = ui.text("", 13, if (entry.status == DownloadStatus.FAILED) palette.danger else palette.muted)
         meta.addView(status)
         top.addView(meta, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ui.dp(10) })
-        val menu = FrameLayout(this@MainActivity).apply {
-            background = ui.tap(Color.TRANSPARENT, 12)
-            contentDescription = "Opsi unduhan $title"
-            addView(ui.icon(Glyph.MORE, palette.muted), FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER))
-            setOnClickListener { showTransferMenu(it, entry.id) }
+        if (selected != null) {
+            val checkbox = CheckBox(this@MainActivity).apply {
+                contentDescription = getString(R.string.history_select_item, title)
+                buttonTintList = ColorStateList.valueOf(palette.accent)
+                isChecked = entry.id in selected
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) selected.add(entry.id) else selected.remove(entry.id)
+                    updateCardStyle(checked)
+                    updateHistoryAction()
+                }
+            }
+            top.addView(checkbox, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
+            top.background = ui.tap(Color.TRANSPARENT, 12)
+            top.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            top.setOnClickListener { checkbox.toggle() }
+        } else {
+            val menu = FrameLayout(this@MainActivity).apply {
+                background = ui.tap(Color.TRANSPARENT, 12)
+                contentDescription = "Opsi unduhan $title"
+                addView(ui.icon(Glyph.MORE, palette.muted), FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER))
+                setOnClickListener { showTransferMenu(it, entry.id) }
+            }
+            top.addView(menu, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
+            if (entry.status == DownloadStatus.COMPLETE) {
+                top.background = ui.tap(Color.TRANSPARENT, 12)
+                top.setOnClickListener { open(entry) }
+            }
         }
-        top.addView(menu, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
         addView(top)
         val bar = ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
             progressTintList = ColorStateList.valueOf(palette.accent)
@@ -912,10 +968,6 @@ open class MainActivity : Activity() {
             val message = ui.text(entry.message, 13, palette.danger)
             ui.pad(message, 0, 0, 10, 1)
             addView(message)
-        }
-        if (entry.status == DownloadStatus.COMPLETE) {
-            top.background = ui.tap(Color.TRANSPARENT, 12)
-            top.setOnClickListener { open(entry) }
         }
     }
 
@@ -965,8 +1017,9 @@ open class MainActivity : Activity() {
                         true
                     }
             }
-            if (!entry.status.active) menu.add("Hapus dari riwayat").setOnMenuItemClickListener {
-                store.remove(id)
+            if (!entry.status.active) menu.add(R.string.history_remove_entry).setOnMenuItemClickListener {
+                if (entry.hasDownloadUri) confirmHistoryRemoval(setOf(id), R.string.history_remove_entry)
+                else store.remove(id)
                 true
             }
             show()
