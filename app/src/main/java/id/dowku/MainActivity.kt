@@ -224,6 +224,31 @@ open class MainActivity : Activity() {
         startQueue(download())
     }
 
+    @Deprecated("Uses the storage access framework document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != COOKIE_FILE_REQUEST || resultCode != RESULT_OK) return
+        if (data == null) return
+        val uris = buildSet {
+            data.data?.let(::add)
+            data.clipData?.let { files ->
+                for (index in 0 until files.itemCount) files.getItemAt(index).uri?.let(::add)
+            }
+        }.filter { it.scheme == "content" }
+        if (uris.isEmpty()) return
+        settingsWorker.execute {
+            val error = runCatching { SiteCookies.importFiles(applicationContext, uris) }.exceptionOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (error == null) {
+                    showSiteCookies()
+                } else {
+                    toast((error as? MediaException)?.message ?: getString(R.string.site_cookies_read_error))
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         if (::inspection.isInitialized) {
             inspection.observer = null
@@ -281,12 +306,12 @@ open class MainActivity : Activity() {
                 marginStart = ui.dp(11)
             })
             addView(FrameLayout(this@MainActivity).apply {
-                contentDescription = getString(R.string.theme)
+                contentDescription = getString(R.string.settings)
                 tooltipText = contentDescription
                 background = ui.tap(Color.TRANSPARENT, 12)
-                addView(ui.icon(Glyph.THEME, palette.muted),
+                addView(ui.icon(Glyph.MORE, palette.muted),
                     FrameLayout.LayoutParams(ui.dp(22), ui.dp(22), Gravity.CENTER))
-                setOnClickListener { showThemeMenu(this) }
+                setOnClickListener { showSettingsMenu(this) }
             }, LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)))
         }
         content.addView(brand)
@@ -294,10 +319,15 @@ open class MainActivity : Activity() {
         addView(ui.rule(), LinearLayout.LayoutParams(-1, ui.dp(1)))
     }
 
-    private fun showThemeMenu(anchor: View) {
+    private fun showSettingsMenu(anchor: View) {
         PopupMenu(this, anchor, Gravity.END).apply {
+            menu.add(R.string.site_cookies).setOnMenuItemClickListener {
+                showSiteCookies()
+                true
+            }
+            val appearance = menu.addSubMenu(R.string.theme)
             for (mode in ThemeMode.entries) {
-                menu.add(0, mode.ordinal, mode.ordinal, mode.label).apply {
+                appearance.add(0, mode.ordinal, mode.ordinal, mode.label).apply {
                     isChecked = mode == themeMode
                     setOnMenuItemClickListener {
                         if (mode != themeMode) {
@@ -308,8 +338,55 @@ open class MainActivity : Activity() {
                     }
                 }
             }
-            menu.setGroupCheckable(0, true, true)
+            appearance.setGroupCheckable(0, true, true)
             show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showSiteCookies() {
+        val sites = runCatching { SiteCookies.sites(this) }.getOrElse {
+            toast(getString(R.string.site_cookies_read_error))
+            return
+        }
+        val list = sites.joinToString("\n") { site ->
+            if (site.active) site.domain else getString(R.string.site_cookies_expired, site.domain)
+        }.ifEmpty { getString(R.string.site_cookies_missing) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.site_cookies)
+            .setMessage(getString(R.string.site_cookies_description) + "\n\n" + list)
+            .setNegativeButton(R.string.site_cookies_close, null)
+            .setPositiveButton(R.string.site_cookies_import) { _, _ ->
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                runCatching { startActivityForResult(picker, COOKIE_FILE_REQUEST) }
+                    .onFailure { toast(getString(R.string.site_cookies_read_error)) }
+            }
+        if (sites.isNotEmpty()) {
+            dialog.setNeutralButton(R.string.site_cookies_remove) { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.site_cookies_choose_site)
+                    .setItems(sites.map { it.domain }.toTypedArray()) { _, index ->
+                        removeSiteCookies(sites[index].domain)
+                    }
+                    .setNegativeButton(R.string.site_cookies_close, null)
+                    .show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun removeSiteCookies(domain: String) {
+        settingsWorker.execute {
+            val result = runCatching { SiteCookies.remove(applicationContext, domain) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { showSiteCookies() }
+                    .onFailure { toast(getString(R.string.site_cookies_remove_error)) }
+            }
         }
     }
 
@@ -1255,5 +1332,7 @@ open class MainActivity : Activity() {
         private const val INPUT_ID = 0x112233
         private const val COLLECTION_PAGE_SIZE = 25
         private const val NOTIFICATION_PERMISSION_REQUEST = 1
+        private const val COOKIE_FILE_REQUEST = 2
+        private val settingsWorker = Executors.newSingleThreadExecutor()
     }
 }

@@ -1,6 +1,7 @@
 package id.dowku
 
 import android.content.Context
+import android.util.AtomicFile
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
@@ -9,6 +10,29 @@ import java.util.concurrent.TimeUnit
 
 internal object YtDlpTransfer {
     private val progressLine = Regex("""dowku-progress:\s*(\d+(?:\.\d+)?)%""")
+
+    @Suppress("DEPRECATION")
+    fun installBundledEngine(context: Context) {
+        val preferences = context.getSharedPreferences("yt-dlp", Context.MODE_PRIVATE)
+        val updatedAt = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        val path = archivePath(context)
+        if (path.isFile && preferences.getLong("package_updated_at", -1) == updatedAt) return
+
+        // The wrapper reuses the installed archive even after the APK bundles a new engine.
+        val archive = AtomicFile(path)
+        val output = archive.startWrite()
+        try {
+            context.resources.openRawResource(R.raw.ytdlp).use { it.copyTo(output) }
+            archive.finishWrite(output)
+        } catch (error: Exception) {
+            archive.failWrite(output)
+            throw error
+        }
+        preferences.edit().putLong("package_updated_at", updatedAt).apply()
+    }
+
+    private fun archivePath(context: Context): File =
+        File(context.noBackupFilesDir, "${YoutubeDL.baseName}/${YoutubeDL.ytdlpDirName}/${YoutubeDL.ytdlpBin}")
 
     fun execute(
         context: Context,
@@ -23,7 +47,7 @@ internal object YtDlpTransfer {
         val packages = File(base, "packages")
         val python = File(packages, "python/usr")
         val ffmpeg = File(packages, "ffmpeg/usr/lib")
-        val archive = File(base, "${YoutubeDL.ytdlpDirName}/${YoutubeDL.ytdlpBin}")
+        val archive = archivePath(context)
         val native = File(context.applicationInfo.nativeLibraryDir)
         val command = listOf(
             File(native, "libpython.so").absolutePath, "-c", bootstrap, archive.absolutePath,

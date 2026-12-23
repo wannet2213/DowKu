@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings">Pengaturan</string>
+    <string name="site_cookies">Cookie situs</string>
+    <string name="site_cookies_description">Impor satu atau beberapa file cookies.txt berformat Netscape. Dowku menyimpannya di perangkat dan memilih cookie untuk situs yang sesuai.</string>
+    <string name="site_cookies_missing">Belum ada cookie tersimpan.</string>
+    <string name="site_cookies_expired">%1$s (kedaluwarsa)</string>
+    <string name="site_cookies_import">Tambah file</string>
+    <string name="site_cookies_remove">Hapus per situs</string>
+    <string name="site_cookies_choose_site">Hapus cookie situs</string>
+    <string name="site_cookies_read_error">File cookie tidak bisa dibuka atau disimpan.</string>
+    <string name="site_cookies_remove_error">Cookie situs tidak bisa dihapus.</string>
+    <string name="site_cookies_close">Tutup</string>
+</resources>

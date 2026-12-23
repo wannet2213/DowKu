@@ -19,8 +19,8 @@ android {
         applicationId 'id.dowku'
         minSdk 30
         targetSdk 36
-        versionCode 20
-        versionName '0.6.2'
+        versionCode 21
+        versionName '0.6.3'
     }
 
     compileOptions {
@@ -43,6 +43,7 @@ android {
 }
 
 dependencies {
+    implementation 'com.google.guava:guava:33.8.0-android'
     implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
     implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
     implementation 'org.jsoup:jsoup:1.24.1'

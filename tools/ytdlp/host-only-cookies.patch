@@ -1,0 +1,15 @@
+diff --git a/yt_dlp/cookies.py b/yt_dlp/cookies.py
+--- a/yt_dlp/cookies.py
++++ b/yt_dlp/cookies.py
+@@ -109,5 +109,9 @@ def load_cookies(cookie_file, browser_specification, ydl):
+             cookie_jars.append(jar)
+-
+-        return _merge_cookie_jars(cookie_jars)
++
++        merged = _merge_cookie_jars(cookie_jars)
++        if cookie_file is not None:
++            merged.set_policy(http.cookiejar.DefaultCookiePolicy(
++                strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain))
++        return merged
+     except Exception:
+         raise CookieLoadError('failed to load cookies')

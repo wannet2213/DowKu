@@ -96,6 +96,14 @@ internal object SocialGallery {
         runCatching { JSONTokener(text.substring(offset)).nextValue() }.getOrNull()
     }
 
+    fun readWebState(page: String, title: String, scripts: JSONArray?, id: String, platform: String): List<MediaSource> {
+        if (scripts == null) return emptyList()
+        val states = (0 until scripts.length()).asSequence().mapNotNull { index ->
+            runCatching { JSONTokener(scripts.getString(index)).nextValue() }.getOrNull()
+        }
+        return readMetaPost(states, page, id, platform, title)
+    }
+
     private fun find(node: Any?, depth: Int = 0, predicate: (JSONObject) -> Boolean): JSONObject? {
         if (depth > 48 || Thread.currentThread().isInterrupted) return null
         return when (node) {
@@ -106,24 +114,39 @@ internal object SocialGallery {
         }
     }
 
-    private fun readMetaPost(doc: Document, page: String, shortcode: String, platform: String): List<MediaSource> {
+    private fun readMetaPost(doc: Document, page: String, shortcode: String, platform: String): List<MediaSource> =
+        readMetaPost(states(doc), page, shortcode, platform, doc.title().trim().take(46))
+
+    private fun readMetaPost(
+        states: Sequence<Any>, page: String, shortcode: String, platform: String, pageTitle: String
+    ): List<MediaSource> {
         val mediaId = mediaId(shortcode)
         fun samePost(node: JSONObject): Boolean {
             val id = node.optString("pk").ifBlank { node.optString("id") }.substringBefore('_')
             return node.optString("shortcode") == shortcode || node.optString("code") == shortcode || id == mediaId
         }
-        val post = states(doc).mapNotNull { state ->
-            find(state) { samePost(it) && instagramChildren(it).isNotEmpty() }
+        fun media(node: JSONObject): JSONObject {
+            if (platform != "Threads" || instagramChildren(node).isNotEmpty()) return node
+            val linked = node.optJSONObject("text_post_app_info")?.optJSONObject("linked_inline_media")
+                ?: return node
+            return if (instagramChildren(linked).isNotEmpty() ||
+                (linked.optJSONObject("image_versions2")?.optJSONArray("candidates")?.length() ?: 0) > 0 ||
+                (linked.optJSONArray("video_versions")?.length() ?: 0) > 0 ||
+                listOf("display_url", "video_url").any { httpLink(linked.optString(it)) != null }
+            ) linked else node
+        }
+        val post = states.mapNotNull { state ->
+            find(state) { samePost(it) && instagramChildren(media(it)).isNotEmpty() }
                 ?: find(state) { node ->
-                    samePost(node) && listOf("image_versions2", "video_versions", "display_url", "video_url").any(node::has)
+                    samePost(node) && listOf("image_versions2", "video_versions", "display_url", "video_url").any(media(node)::has)
                 }
-        }.maxByOrNull { instagramChildren(it).size } ?: return emptyList()
+        }.map(::media).maxByOrNull { instagramChildren(it).size } ?: return emptyList()
         val album = instagramChildren(post)
         val expected = post.optInt("carousel_media_count")
         if (expected > 1 && album.size < expected || album.isEmpty() &&
             (post.optInt("media_type") == 8 || post.optString("__typename").endsWith("Sidecar"))) return emptyList()
         val children = album.ifEmpty { listOf(post) }
-        val title = doc.title().trim().take(46).ifBlank { "$platform $shortcode" }
+        val title = pageTitle.ifBlank { "$platform $shortcode" }
         val sources = children.mapIndexedNotNull { index, child ->
             val video = child.optInt("media_type") == 2 || child.optBoolean("is_video") ||
                 child.optString("__typename").endsWith("Video") ||

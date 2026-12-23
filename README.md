@@ -2,9 +2,9 @@
 
 # Dowku — Pengunduh video, audio, dan gambar untuk Android
 
-Dowku membantu kamu menyimpan video, musik, foto, dan playlist dari tautan publik ke perangkat Android. Tempel tautan atau pilih **Bagikan → Dowku**, lalu pilih media, format, dan resolusi yang tersedia.
+Dowku membantu kamu menyimpan video, musik, foto, dan playlist dari tautan ke perangkat Android. Tempel tautan atau pilih **Bagikan → Dowku**, lalu pilih media, format, dan resolusi yang tersedia.
 
-**Android media downloader** for public videos, audio, photos, and playlists. Dowku supports Android's share menu, parallel downloads, pause and resume, and dark mode.
+**Android media downloader** for videos, audio, photos, and playlists. Dowku supports Android's share menu, desktop browser cookie imports, parallel downloads, pause and resume, and dark mode.
 
 **[Unduh APK Dowku](https://github.com/wannet2213/DowKu/releases/latest)** · **[Laporkan masalah](https://github.com/wannet2213/DowKu/issues)**
 
@@ -28,18 +28,23 @@ Dowku mendukung **Android 11 (API 30) ke atas**. Unduh salah satu APK dari GitHu
 
 File tersimpan di `Download/Dowku/Video`, `Download/Dowku/Gambar`, `Download/Dowku/Audio`, atau `Download/Dowku/Lainnya`, sesuai jenis hasil akhirnya. Di bagian **Riwayat**, ketuk **Pilih riwayat**, tandai entri di daftar, lalu ketuk **Hapus pilihan**. Untuk membersihkan seluruh riwayat, ketuk **Hapus semua riwayat**. Centang **Hapus juga file unduhan dari perangkat** pada konfirmasi jika ingin menghapus file yang terkait.
 
-Untuk mengubah tampilan, ketuk ikon bulan dan pilih **Terang**, **Gelap**, atau **Ikuti sistem**. Mulai Android 12, palet warna Dowku mengikuti warna sistem yang dipilih di pengaturan wallpaper dan gaya.
+Untuk mengubah tampilan, buka **Pengaturan (⋮) → Tema** dan pilih **Terang**, **Gelap**, atau **Ikuti sistem**. Mulai Android 12, palet warna Dowku mengikuti warna sistem yang dipilih di pengaturan wallpaper dan gaya.
+
+Untuk memakai sesi web milikmu, buka **Pengaturan (⋮) → Cookie situs → Tambah file**. Pilih satu atau beberapa file `cookies.txt` berformat Netscape. Satu file boleh memuat beberapa situs. Impor berikutnya menambahkan cookie baru dan memperbarui cookie dengan domain, jalur, serta nama yang sama. Cookie dari situs lain tetap tersimpan.
+
+Pemeriksaan dari beranda dan popup **Bagikan → Dowku** memilih cookie sesuai situs. Cookie dapat digunakan oleh yt-dlp, serta oleh pemeriksaan web Threads dan Instagram. Daftar situs tersimpan tersedia di menu yang sama. Pilih **Hapus per situs** untuk menghapus satu sesi.
 
 ## Platform dan media yang didukung
 
-| Sumber publik | Media yang dapat ditampilkan |
+| Sumber | Media yang dapat ditampilkan |
 | --- | --- |
 | YouTube | Video, Shorts, playlist, gambar Komunitas, serta foto dan audio dari postingan yang dibagikan lewat feed Shorts |
-| Instagram | Reels, foto, carousel, dan trek yang disediakan lewat tautan audio atau data publik postingan |
+| Instagram | Reels, foto, carousel, sesi web yang diimpor, dan trek yang disediakan lewat tautan audio atau data publik postingan |
 | TikTok | Video, galeri foto, dan trek audio yang tersedia di data publik postingan |
 | Facebook | Video dan foto dari postingan publik, termasuk tautan berbagi yang dapat dialihkan ke postingannya |
 | Bilibili | Video dan media lain yang disediakan halaman atau ekstraktor |
-| Threads | Foto dan video dari postingan publik yang menyediakan file media |
+| Threads | Foto, video, dan carousel yang tersedia lewat halaman publik atau sesi web Threads yang diimpor |
+| WeTV | Video dari tautan episode publik tanpa DRM. Kualitas mengikuti stream yang tersedia. |
 | Situs web dan tautan file | Video, audio, atau gambar yang disediakan melalui URL langsung, halaman web, atau ekstraktor yt-dlp |
 
 Untuk mengambil audio dari postingan foto YouTube, gunakan tautan lengkap yang dibagikan lewat feed **Shorts**. Untuk Instagram, tempel tautan halaman audio (`/reels/audio/…`) jika tautan postingan hanya menampilkan gambar.
@@ -48,7 +53,7 @@ Dowku menampilkan format dan resolusi berdasarkan pilihan yang tersedia pada sum
 
 Setiap item playlist atau galeri masuk ke antrean secara terpisah. Gunakan **Format terbaik** untuk mengikuti kualitas yang tersedia pada tiap item, atau **Audio MP3** untuk mengonversi item yang menyediakan audio.
 
-Ketersediaan media, resolusi, dan foto tanpa potongan bergantung pada file yang dibuka platform untuk akses publik. Postingan yang memerlukan login atau media yang dilindungi DRM berada di luar cakupan. Gunakan Dowku untuk menyimpan media yang kamu miliki atau diizinkan untuk diunduh. Daftar ekstraktor yt-dlp mencakup lebih banyak situs dan dapat berubah. [Daftar situs yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/2026.12.06/supportedsites.md)
+Ketersediaan media, resolusi, dan foto tanpa potongan bergantung pada file yang disediakan platform dan dukungan ekstraktornya. Media yang dilindungi DRM berada di luar cakupan. Gunakan Dowku untuk menyimpan media yang kamu miliki atau diizinkan untuk diunduh. Daftar ekstraktor yt-dlp mencakup lebih banyak situs dan dapat berubah. [Daftar situs yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/2026.12.06/supportedsites.md)
 
 ## Cara kerja
 
@@ -74,7 +79,8 @@ APK debug tersedia di `app/build/outputs/apk/debug/`. Ekstraktor Lux sudah dibun
 
 - Referensi Android untuk pemilihan format dan penggabungan stream. [Seal](https://github.com/JunkFood02/Seal)
 - Referensi pemeriksaan HTTP Range, validasi file, dan pengelolaan unduhan per bagian. [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager)
-- Mesin ekstraksi utama. File yt-dlp 2026.12.06 yang dibundel memiliki SHA-256 `72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d`. [Rilis dan kode sumber yt-dlp](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06)
+- Mesin ekstraksi utama. Dowku membundel yt-dlp 2026.12.06 dengan penyesuaian untuk halaman episode WeTV dan cakupan host cookie impor. SHA-256 arsipnya `6f2ef097645a6f722e49c7afaadc098fef2f9e629a0d3f6c28fb4468089b2e5b`. [Rilis dan kode sumber yt-dlp](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06) · [Patch WeTV](tools/ytdlp/wetv-episode-metadata.patch) · [Patch cakupan cookie](tools/ytdlp/host-only-cookies.patch)
+- Guava menyediakan pengelompokan domain berdasarkan Public Suffix List. [Lisensi Guava](app/src/main/assets/licenses/guava-LICENSE.txt)
 - Runtime Python, QuickJS, dan FFmpeg dari youtubedl-android 0.18.1. [Rilis dan kode sumber youtubedl-android](https://github.com/yausername/youtubedl-android/releases/tag/0.18.1) · [Petunjuk build FFmpeg](https://github.com/yausername/youtubedl-android/blob/0.18.1/BUILD_FFMPEG.md)
 - Ekstraktor cadangan Lux 0.24.1. Skrip build Dowku memuat penyesuaian yang digunakan saat membundelnya. [Kode sumber Lux](https://github.com/iawia002/lux/tree/v0.24.1) · [Skrip build Dowku](tools/lux/build.sh)
 

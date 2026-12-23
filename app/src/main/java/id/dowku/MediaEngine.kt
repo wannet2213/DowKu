@@ -16,14 +16,19 @@ import java.util.concurrent.Executors
 
 object MediaEngine {
     private val initializationLock = Any()
+    private var initialized = false
     private val photoShortAudioWorker = Executors.newFixedThreadPool(2)
     private val formatId = Regex("[A-Za-z0-9._-]{1,80}")
     private val extensionPattern = Regex("[a-z0-9]{1,10}")
     private val webPageExtractors = setOf("Generic", "HTML5MediaEmbed")
 
     internal fun initialize(context: Context) = synchronized(initializationLock) {
-        YoutubeDL.getInstance().init(context.applicationContext)
-        FFmpeg.getInstance().init(context.applicationContext)
+        if (initialized) return@synchronized
+        val app = context.applicationContext
+        YtDlpTransfer.installBundledEngine(app)
+        YoutubeDL.getInstance().init(app)
+        FFmpeg.getInstance().init(app)
+        initialized = true
     }
 
     fun inspect(context: Context, url: String): MediaResult {
@@ -54,6 +59,9 @@ object MediaEngine {
             (visuals.isEmpty() || visuals.singleOrNull()?.choices?.firstOrNull()?.let {
                 it.kind == MediaKind.IMAGE && it.imageSourceWidth == 0
             } == true)
+        if (instagram != null && (visuals.isEmpty() || tryPhotoEmbed)) {
+            inspectSignedInPost(context, page, url, SiteWebSession.Platform.INSTAGRAM)?.let { return it }
+        }
         if (tryPhotoEmbed) {
             val embed = instagramEmbed(instagram)
             if (embed != null && embed.published.isNotEmpty()) {
@@ -62,7 +70,8 @@ object MediaEngine {
             }
         }
         if (inspected != null && published.isNotEmpty()) return fromPublished(published, inspected.title, inspected.url)
-        if (SocialGallery.threadsId(page) != null || SocialGallery.threadsId(url) != null) {
+        if (SiteWebSession.Platform.THREADS.allows(page) || SiteWebSession.Platform.THREADS.allows(url)) {
+            inspectSignedInPost(context, page, url, SiteWebSession.Platform.THREADS)?.let { return it }
             val embedUrl = SocialGallery.threadsEmbedUrl(page) ?: SocialGallery.threadsEmbedUrl(url)
             val embed = embedUrl?.let {
                 AlternateMedia.attempt({ ensureNotInterrupted() }) { HttpMedia.inspect(it) }
@@ -70,7 +79,7 @@ object MediaEngine {
             if (embed != null && embed.published.isNotEmpty()) {
                 return fromPublished(embed.published, embed.title, page)
             }
-            throw MediaException("Threads belum menyediakan file media postingan ini untuk akses publik.")
+            throw MediaException("Media Threads belum tersedia. Untuk postingan yang memerlukan login, tambahkan atau perbarui cookies.txt di Pengaturan.")
         }
         var protected = false
         var expectedItems = 0
@@ -109,13 +118,20 @@ object MediaEngine {
         }
         primary?.let { return it }
         val isPhotoPost = instagram != null || SocialGallery.isSocialPost(page) || YouTubePostImages.postId(url) != null
-        inspected?.takeIf { it.images.isNotEmpty() && !isPhotoPost }?.let {
+        val episodeService = streamingService(page) ?: streamingService(url)
+        inspected?.takeIf { it.images.isNotEmpty() && !isPhotoPost && episodeService == null }?.let {
             val host = hostOf(it.url)
             if (it.images.size == 1) return MediaSource(it.title, host, it.images.single().choices)
             return MediaCollection(it.title, host, imageItems(it))
         }
 
         val engineError = extracted.exceptionOrNull()
+        if (episodeService != null) {
+            if (protected) throw MediaException("Media dilindungi DRM.")
+            if (inspected != null && canUseAlternate(engineError)) {
+                throw MediaException("Video episode $episodeService tidak ditemukan dari tautan ini.")
+            }
+        }
         if (isPhotoPost && !protected) {
             throw MediaException("Platform belum menyediakan file media postingan ini untuk akses publik.")
         }
@@ -131,8 +147,30 @@ object MediaEngine {
         throw MediaException(messageFor(engineError ?: http.exceptionOrNull(), true))
     }
 
+    private fun streamingService(url: String): String? {
+        val uri = URI(url)
+        val host = uri.host.orEmpty().lowercase(Locale.ROOT).removePrefix("www.")
+        val path = uri.path.orEmpty()
+        return when {
+            host in setOf("wetv.vip", "v.wetv.vip") &&
+                ("/play/" in path || path.startsWith("/embed/")) -> "WeTV"
+            host == "melolo.org" && (path.startsWith("/s/") || path.removeSuffix("/") == "/page/share-drama") -> "Melolo"
+            else -> null
+        }
+    }
+
     private fun instagramEmbed(id: String): HttpInspection? = AlternateMedia.attempt({ ensureNotInterrupted() }) {
         HttpMedia.inspect("https://www.instagram.com/p/$id/embed/captioned/")
+    }
+
+    private fun inspectSignedInPost(
+        context: Context, page: String, original: String, platform: SiteWebSession.Platform
+    ): MediaResult? {
+        val url = if (platform.allows(page)) page else original
+        val result = AlternateMedia.attempt({ ensureNotInterrupted() }) {
+            SiteWebSession.inspect(context, url, platform)
+        } ?: return null
+        return fromPublished(result.sources, result.title, result.page)
     }
 
     private fun inspectHttp(context: Context, url: String): HttpInspection {
@@ -301,9 +339,14 @@ object MediaEngine {
         }
         if (listEntries) request.addOption("--flat-playlist").addOption("--ignore-errors")
         if (SocialGallery.instagramId(target.url) != null) request.addOption("--ignore-no-formats-error")
-        val response = YoutubeDL.getInstance().execute(
-            request, UUID.randomUUID().toString(), redirectErrorStream = false
-        )
+        val response = if (fastPhotoShort) {
+            YoutubeDL.getInstance().execute(request, UUID.randomUUID().toString(), redirectErrorStream = false)
+        } else {
+            SiteCookies.withEngineFile(context, target.url) { cookies ->
+                cookies?.let { request.addOption("--cookies", it.absolutePath) }
+                YoutubeDL.getInstance().execute(request, UUID.randomUUID().toString(), redirectErrorStream = false)
+            }
+        }
         if (response.out.trim() == "null") throw IOException(response.err.ifBlank { "No media metadata" })
         return JSONObject(response.out.trim())
     }
@@ -468,7 +511,10 @@ object MediaEngine {
             else -> Unit
         }
 
-        YtDlpTransfer.execute(context, request, directory, check, progress)
+        SiteCookies.withEngineFile(context, choice.url) { cookies ->
+            cookies?.let { request.addOption("--cookies", it.absolutePath) }
+            YtDlpTransfer.execute(context, request, directory, check, progress)
+        }
         check()
         return directory.listFiles()?.firstOrNull {
             it.isFile && it.name == "media.${choice.extension}" && it.length() > 0
